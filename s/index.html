@@ -57,6 +57,12 @@ body{display:flex;flex-direction:column;background:#525659;overscroll-behavior:n
 .dim.on{opacity:1}
 .sheetup{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-radius:24px 24px 0 0;padding:10px 18px max(18px,env(safe-area-inset-bottom));box-shadow:0 -10px 34px rgba(0,0,0,.35);transform:translateY(105%);transition:transform .3s cubic-bezier(.2,.8,.2,1);max-width:640px;margin:0 auto}
 .sheetup.on{transform:none}
+.sheetup::after{content:'';position:absolute;left:0;right:0;top:calc(100% - 1px);height:70vh;background:#fff}
+.sheetup.kb{padding-bottom:14px}
+html.lock,html.lock body{overflow:hidden;overscroll-behavior:none}
+.pdfst{margin:14px 0 0;font:600 13.5px Manrope,sans-serif;color:var(--mut);min-height:18px}
+.pdfbox{position:absolute;left:-12000px;top:0;width:560px}
+.pdfbox .sheet{-webkit-hyphens:manual;hyphens:manual}.pdfbox .sheet .stampseal{top:-6px;right:-4px;transform:none;box-shadow:none;border-radius:9px}
 .grab{width:40px;height:5px;border-radius:3px;background:#ddd;margin:0 auto 14px}
 .sheetup h2{margin:0 0 4px;font:800 20px Sora,sans-serif}
 .sheetup .mut{margin:0 0 14px;font-size:14px}
@@ -147,7 +153,7 @@ body{display:flex;flex-direction:column;background:#525659;overscroll-behavior:n
 
   // ---------- mise en pages A4 ----------
   var PH=792-42-52-22;
-  function paginate(html){
+  function paginate(html,target){
     var src=clean(new DOMParser().parseFromString('<div>'+(html||'')+'</div>','text/html').body.firstChild);
     var blocks=[];
     [].slice.call(src.childNodes).forEach(function(n){
@@ -172,8 +178,9 @@ body{display:flex;flex-direction:column;background:#525659;overscroll-behavior:n
     });
     N=pages.length;
     pages.forEach(function(p,i){ var no=document.createElement('div'); no.className='pgno'; no.textContent='Page '+(i+1)+' sur '+N; p.appendChild(no); });
-    var box=$('pages'); box.innerHTML=''; pages.forEach(function(p){ box.appendChild(p); }); m.remove();
-    fit();
+    m.remove(); if(target){ target.innerHTML=''; pages.forEach(function(p){ target.appendChild(p); }); return pages; }
+    var box=$('pages'); box.innerHTML=''; pages.forEach(function(p){ box.appendChild(p); });
+    fit(); return pages;
   }
   function fit(){ var w=$('view').clientWidth-20; $('pages').style.zoom=Math.min(1.4,w/560); }
   window.addEventListener('resize',fit);
@@ -191,7 +198,27 @@ body{display:flex;flex-direction:column;background:#525659;overscroll-behavior:n
     var e=$('end').getBoundingClientRect(); if(!read && e.top<=v.getBoundingClientRect().bottom+4){ read=true; $('go').disabled=false; $('go').textContent='Signer ›'; }
   }
   $('view').addEventListener('scroll',counter,{passive:true});
-  $('dl').onclick=function(){ window.print(); };
+  $('dl').onclick=function(){ var b=this; if(b.disabled) return; b.disabled=true;
+    makePdf(SH).then(function(pdf){ b.disabled=false; var bin=atob(pdf), u8=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
+      var url=URL.createObjectURL(new Blob([u8],{type:'application/pdf'})), a=document.createElement('a'); a.href=url; a.download=fname(); document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){ URL.revokeObjectURL(url); },30000); },
+      function(){ b.disabled=false; window.print(); }); };
+  // ---------- PDF (pages A4 en images, comme l'aperçu) ----------
+  var SH=null;
+  function fname(){ var t=String((D&&D.title)||'contrat').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''); return (t||'contrat')+'-signe.pdf'; }
+  function loadJs(src){ return new Promise(function(ok,ko){ var x=document.createElement('script'); x.src=src; x.onload=ok; x.onerror=ko; document.head.appendChild(x); }); }
+  var libs=null; function needLibs(){ return libs||(libs=Promise.all([window.html2canvas?0:loadJs('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'),window.jspdf?0:loadJs('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js')])); }
+  function makePdf(html){
+    return needLibs().then(function(){ return ready(html); }).then(function(){
+      var box=document.createElement('div'); box.className='pdfbox'; document.body.appendChild(box);
+      var keep=N, pages=paginate(html,box); N=keep;
+      var sym=document.getElementById('seal'); [].slice.call(box.querySelectorAll('svg.stampseal')).forEach(function(sv){ if(!sym){ sv.remove(); return; } var im=new Image(); im.className='stampseal'; im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100">'+sym.innerHTML+'</svg>'); sv.parentNode.replaceChild(im,sv); });
+      return Promise.all([].slice.call(box.querySelectorAll('img')).map(function(i){ return i.decode?i.decode().catch(function(){}):0; })).then(function(){
+      var doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',compress:true}), chain=Promise.resolve();
+      pages.forEach(function(p,i){ chain=chain.then(function(){ return window.html2canvas(p,{scale:2,backgroundColor:'#ffffff',logging:false,useCORS:true}); }).then(function(cv){ if(i) doc.addPage(); doc.addImage(cv.toDataURL('image/jpeg',0.86),'JPEG',0,0,210,297); }); });
+      return chain.then(function(){ box.remove(); return doc.output('datauristring').split(',')[1]; },function(e){ box.remove(); throw e; });
+      });
+    });
+  }
 
   // ---------- démarrage ----------
   if(!/^[A-Za-z0-9_-]{20,40}$/.test(token)){ msg('Lien incomplet','Ouvrez le lien reçu par e-mail en entier, ou demandez un nouveau lien à votre loueur.'); return; }
@@ -205,13 +232,18 @@ body{display:flex;flex-direction:column;background:#525659;overscroll-behavior:n
   function showSigned(j){
     $('ts').textContent='Signé'+(j.signed_at?' le '+fmtDate(j.signed_at):'');
     if(!j.html){ state('<b>Contrat déjà signé</b><p>Vous avez signé ce contrat'+(j.signed_at?' le '+esc(fmtDate(j.signed_at)):'')+'. Une copie vous a été envoyée par e-mail.</p>'); return; }
-    $('st').hidden=true; $('view').hidden=false; $('barw').hidden=true; $('dl').hidden=false;
+    SH=j.html; $('st').hidden=true; $('view').hidden=false; $('barw').hidden=true; $('dl').hidden=false;
     ready(j.html).then(function(){ paginate(j.html); });
   }
 
   // ---------- tiroir : signature puis code ----------
-  function openSheet(html){ var d=$('dim'), s=$('sh'); s.innerHTML=html; d.hidden=false; requestAnimationFrame(function(){ d.classList.add('on'); s.classList.add('on'); }); }
-  function closeSheet(){ var d=$('dim'), s=$('sh'); d.classList.remove('on'); s.classList.remove('on'); setTimeout(function(){ if(!s.classList.contains('on')) d.hidden=true; },300); }
+  function openSheet(html){ var d=$('dim'), s=$('sh'); s.innerHTML=html; d.hidden=false; document.documentElement.classList.add('lock'); requestAnimationFrame(function(){ d.classList.add('on'); s.classList.add('on'); kb(); }); }
+  function closeSheet(){ var d=$('dim'), s=$('sh'); d.classList.remove('on'); s.classList.remove('on'); s.classList.remove('kb'); s.style.bottom=''; document.documentElement.classList.remove('lock'); setTimeout(function(){ if(!s.classList.contains('on')) d.hidden=true; },300); }
+  var VV=window.visualViewport;
+  function kb(){ var s=$('sh'); if(!VV||!s.classList.contains('on')) return; var gap=Math.max(0,Math.round(window.innerHeight-VV.height-VV.offsetTop)); s.style.bottom=gap+'px'; s.classList.toggle('kb',gap>60); }
+  if(VV){ VV.addEventListener('resize',kb); VV.addEventListener('scroll',kb); }
+  document.addEventListener('touchmove',function(e){ if(!$('sh').classList.contains('on')) return; var t=e.target; if(t&&t.closest&&t.closest('canvas')) return; e.preventDefault(); },{passive:false});
+  document.addEventListener('focusin',function(){ setTimeout(kb,60); setTimeout(kb,350); });
   $('dim').onclick=function(){ if(!busy) closeSheet(); };
   var P={has:false,data:null}, busy=false;
   $('go').onclick=step2;
@@ -251,7 +283,7 @@ body{display:flex;flex-direction:column;background:#525659;overscroll-behavior:n
     function show(){ var v=inp.value, sp=[].slice.call($('ow').querySelectorAll('span')); sp.forEach(function(s,i){ s.textContent=v[i]||''; s.classList.toggle('cur',i===Math.min(v.length,5)&&document.activeElement===inp); }); $('sign').disabled=!/^\d{6}$/.test(v); }
     inp.oninput=function(){ this.value=this.value.replace(/\D/g,'').slice(0,6); err(''); show(); if(/^\d{6}$/.test(this.value)) this.blur(); };
     inp.onfocus=inp.onblur=show; setTimeout(function(){ inp.focus(); show(); },330);
-    $('bk').onclick=step2;
+    $('bk').onclick=step2; needLibs().catch(function(){ libs=null; });
     $('again').onclick=function(){ askCode(this,false); };
     tick(); if(!timer) timer=setInterval(tick,500);
     $('sign').onclick=function(){
@@ -266,12 +298,19 @@ body{display:flex;flex-direction:column;background:#525659;overscroll-behavior:n
     a.disabled=left>0; a.textContent=left>0?'Renvoyer le code dans '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):'Renvoyer le code';
     if(left<=0){ clearInterval(timer); timer=null; }
   }
+  function sendPdf(html){
+    function st(t){ var e=$('pdfst'); if(e) e.textContent=t; }
+    var p=html?makePdf(html).catch(function(){ return null; }):Promise.resolve(null);
+    p.then(function(pdf){ return call(pdf?{action:'pdf',pdf:pdf}:{action:'pdf'}).then(function(){ st(pdf?'Copie PDF envoyée par e-mail.':'Copie envoyée par e-mail.'); }); })
+     .catch(function(){ st('Votre copie arrivera par e-mail dans quelques minutes.'); });
+  }
   function done(j){
     closeSheet(); $('top').hidden=true;
     state('<div class="ok"><div class="seal"><img src="../seal.svg" alt=""><div class="ring"></div></div></div>'+
       '<b class="ok"><span class="tx" style="display:block;margin-top:22px">'+(D.title&&/avenant/i.test(D.title)?'Avenant signé':'Contrat signé')+'</span></b>'+
-      '<p class="ok"><span class="tx2" style="display:block">'+esc(D.owner||'Votre loueur')+' a reçu votre signature. Une copie vous est envoyée par e-mail.</span></p>'+
-      (j.html?'<div class="ok" style="width:100%;max-width:340px;margin-top:22px"><button class="btn pri full tx2" id="see">Voir le contrat signé</button></div>':''),true);
+      '<p class="ok"><span class="tx2" style="display:block">'+esc(D.owner||'Votre loueur')+' a reçu votre signature. Le contrat signé vous est envoyé par e-mail, en PDF.</span></p>'+
+      (j.html?'<div class="ok" style="width:100%;max-width:340px;margin-top:22px"><button class="btn pri full tx2" id="see">Voir le contrat signé</button><p class="pdfst tx2" id="pdfst">Préparation de votre copie PDF…</p></div>':''),true);
+    SH=j.html||null; sendPdf(j.html);
     var s=$('see'); if(s) s.onclick=function(){ $('top').hidden=false; showSigned({signed:true,html:j.html,signed_at:j.signed_at}); };
   }
 })();
